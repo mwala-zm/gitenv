@@ -15,6 +15,7 @@ use crate::filter::Filter;
 use crate::form::{Check, Form, LABEL_WIDTH, LABELS};
 use crate::git::Repo;
 use crate::hook::HookStatus;
+use crate::mailmap::Split;
 use crate::rules;
 use crate::scan;
 
@@ -114,6 +115,7 @@ fn draw(frame: &mut Frame, app: &App) {
         Mode::ConfirmDelete => render_confirm_delete(frame, app),
         Mode::Doctor(view) => render_doctor(frame, view),
         Mode::ConfirmSetup(action) => render_confirm_setup(frame, *action, app),
+        Mode::ConfirmMailmap(splits) => render_confirm_mailmap(frame, splits),
         Mode::Why => render_why(frame, app),
         Mode::Clone(view) => render_clone(frame, view, app),
         Mode::Scan(_) | Mode::FixAuthors(_) | Mode::Report(_) => {}
@@ -720,6 +722,7 @@ fn render_help(frame: &mut Frame) {
         ("D", "check the selected profile's keys and logins"),
         ("H", "install the hooks that check every commit"),
         ("I", "let git apply your rules by itself"),
+        ("M", "give an email with several names one name in .mailmap"),
         ("w", "why this repo belongs to the profile it does"),
         ("c", "clone a repository onto the right profile"),
         ("R", "your commits by profile, this month and others"),
@@ -1223,26 +1226,38 @@ fn history_lines(repo: &Repo, reference: Option<&str>) -> Vec<Line<'static>> {
         lines.push(Line::from(
             format!("last {inspected} all authored as {reference}").dim(),
         ));
-        return lines;
+    } else {
+        let count: usize = foreign.iter().map(|a| a.commits).sum();
+        lines.push(Line::from(vec![
+            "⚠ ".yellow(),
+            format!("{count} of the last {inspected} were not authored as {reference}:").yellow(),
+        ]));
+        for author in foreign.iter().take(3) {
+            lines.push(Line::from(
+                format!(
+                    "  {:>3}  {} <{}>",
+                    author.commits, author.name, author.email
+                )
+                .yellow(),
+            ));
+        }
+        if foreign.len() > 3 {
+            lines.push(Line::from(
+                format!("  and {} more", foreign.len() - 3).dim(),
+            ));
+        }
     }
-    let count: usize = foreign.iter().map(|a| a.commits).sum();
-    lines.push(Line::from(vec![
-        "⚠ ".yellow(),
-        format!("{count} of the last {inspected} were not authored as {reference}:").yellow(),
-    ]));
-    for author in foreign.iter().take(3) {
-        lines.push(Line::from(
+    for author in repo.split_authors().iter().take(2) {
+        lines.push(Line::from(vec![
+            "⚠ ".yellow(),
             format!(
-                "  {:>3}  {} <{}>",
-                author.commits, author.name, author.email
+                "{} is written under {} names",
+                author.email,
+                author.aliases.len() + 1
             )
             .yellow(),
-        ));
-    }
-    if foreign.len() > 3 {
-        lines.push(Line::from(
-            format!("  and {} more", foreign.len() - 3).dim(),
-        ));
+            "  M unites them".dim(),
+        ]));
     }
     lines
 }
@@ -1351,6 +1366,60 @@ fn render_confirm_setup(frame: &mut Frame, action: SetupAction, app: &App) {
     frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(lines).block(Block::bordered().title(title)),
+        area,
+    );
+}
+
+fn render_confirm_mailmap(frame: &mut Frame, splits: &[Split]) {
+    const SHOWN: usize = 4;
+    let mut lines = vec![
+        Line::from("Show one name for each of these emails?".bold()),
+        Line::from(""),
+    ];
+    for split in splits.iter().take(SHOWN) {
+        let names: Vec<String> = split
+            .names
+            .iter()
+            .map(|(name, commits)| format!("{name} ({commits})"))
+            .collect();
+        lines.push(Line::from(split.email.clone()));
+        lines.push(Line::from(format!("  now   {}", names.join(", ")).dim()));
+        lines.push(Line::from(vec![
+            "  keep  ".dim(),
+            split.keep.clone().green(),
+            match &split.profile {
+                Some(profile) => format!("  from profile '{profile}'").dim(),
+                None => "  most commits".dim(),
+            },
+        ]));
+    }
+    if splits.len() > SHOWN {
+        lines.push(Line::from(
+            format!("and {} more", splits.len() - SHOWN).dim(),
+        ));
+    }
+    lines.extend([
+        Line::from(""),
+        Line::from(
+            format!(
+                "Adds {} to .mailmap, which blame, shortlog and log read.",
+                crate::mailmap::lines(splits.len())
+            )
+            .dim(),
+        ),
+        Line::from("No commit is rewritten; the file is yours to commit.".dim()),
+        Line::from(""),
+        Line::from(vec![
+            " y / Enter ".bold(),
+            "write   ".dim(),
+            " any other key ".bold(),
+            "cancel".dim(),
+        ]),
+    ]);
+    let area = centered(frame.area(), 70, lines.len() as u16 + 2);
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title(" Unite names ")),
         area,
     );
 }
@@ -1487,11 +1556,13 @@ mod tests {
                     name: "Ada Lovelace".into(),
                     email: "ada@example.com".into(),
                     commits: 17,
+                    aliases: Vec::new(),
                 },
                 Author {
                     name: "Ada Lovelace".into(),
                     email: "ada@acme.example".into(),
                     commits: 3,
+                    aliases: Vec::new(),
                 },
             ],
         }
@@ -1701,6 +1772,33 @@ mod tests {
         insta::assert_snapshot!("setup_section", draw(&app));
         app.mode = Mode::ConfirmSetup(SetupAction::Includes);
         insta::assert_snapshot!("setup_popup", draw(&app));
+    }
+
+    #[test]
+    fn split_names_and_the_mailmap_popup() {
+        let mut repo = repo();
+        repo.authors[1].aliases = vec!["ada".into(), "Ada L".into()];
+        let mut app = app(profiles(), Some(repo));
+        insta::assert_snapshot!("split_names", draw(&app));
+        app.mode = Mode::ConfirmMailmap(vec![
+            Split {
+                email: "ada@acme.example".into(),
+                names: vec![
+                    ("Ada Lovelace".into(), 41),
+                    ("ada".into(), 7),
+                    ("Ada L".into(), 2),
+                ],
+                keep: "Ada Lovelace".into(),
+                profile: Some("acme".into()),
+            },
+            Split {
+                email: "bob@acme.example".into(),
+                names: vec![("Bob B".into(), 9), ("bob".into(), 1)],
+                keep: "Bob B".into(),
+                profile: None,
+            },
+        ]);
+        insta::assert_snapshot!("mailmap_popup", draw(&app));
     }
 
     #[test]

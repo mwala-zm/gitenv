@@ -10,6 +10,7 @@ mod form;
 mod gh;
 mod git;
 mod hook;
+mod mailmap;
 mod mouse;
 mod profile;
 mod report;
@@ -187,6 +188,25 @@ enum Command {
         #[arg(long, short, default_value = ".")]
         path: PathBuf,
     },
+    /// Find emails committed under several names, and unite them in .mailmap
+    ///
+    /// git counts `Ada <ada@acme.example>` and `ada <ada@acme.example>` as
+    /// two authors, so blame and shortlog split one person in two. Lists
+    /// every author email in the history, over all branches, that appears
+    /// under more than one name, and the name to keep: the one a profile
+    /// with that email sets, else the one with the most commits. With
+    /// --write, adds a line for each to the .mailmap at the top of the
+    /// repository, which git reads to show one name; history is not
+    /// rewritten, and the file is left for you to commit. Exits 1 when
+    /// names are split and nothing was written.
+    Mailmap {
+        /// Add the lines to .mailmap
+        #[arg(long, short)]
+        write: bool,
+        /// Directory inside the repository
+        #[arg(long, short, default_value = ".")]
+        path: PathBuf,
+    },
     /// List the profile names, one per line
     ///
     /// For shell and editor completion. Exits 2 when the profiles file
@@ -285,6 +305,9 @@ fn main() -> Result<ExitCode> {
         })),
         Some(Command::Doctor { offline }) => Ok(doctor::run(offline)),
         Some(Command::FixAuthors { yes, path }) => Ok(in_dir(Some(path), |dir| fix::run(dir, yes))),
+        Some(Command::Mailmap { write, path }) => {
+            Ok(in_dir(Some(path), |dir| mailmap::run(dir, write)))
+        }
         Some(Command::Hook { action }) => Ok(match action {
             HookAction::Install { global, path } => {
                 in_dir(Some(path), |dir| hook::run(hook::install(dir, global)))

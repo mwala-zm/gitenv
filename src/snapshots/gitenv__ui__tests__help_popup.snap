@@ -2,11 +2,10 @@
 source: src/ui.rs
 expression: draw(&app)
 ---
-" gitenv  right identity, right repo                                                             "
-"┌ Profiles ───┌ Help (any key to close) ─────────────────────────────────────────┐─────────────┐"
-"│  ● personal │↑ ↓  j k  move between profiles                                   │             │"
-"│> ◆ acme  ada│Enter     apply the selected profile to this repo                 │             │"
-"│             │u         undo the last apply or fix                              │             │"
+" gitenv  right┌ Help (any key to close) ─────────────────────────────────────────┐              "
+"┌ Profiles ───│↑ ↓  j k  move between profiles                                   │─────────────┐"
+"│  ● personal │Enter     apply the selected profile to this repo                 │             │"
+"│> ◆ acme  ada│u         undo the last apply or fix                              │             │"
 "│             │e         edit the selected profile                               │             │"
 "│             │n         create a new profile                                    │             │"
 "│             │N         create a profile from this repo's identity and remote   │             │"
@@ -17,6 +16,7 @@ expression: draw(&app)
 "│             │D         check the selected profile's keys and logins            │             │"
 "│             │H         install the hooks that check every commit               │             │"
 "│             │I         let git apply your rules by itself                      │             │"
+"│             │M         give an email with several names one name in .mailmap   │             │"
 "│             │w         why this repo belongs to the profile it does            │             │"
 "│             │c         clone a repository onto the right profile               │             │"
 "│             │R         your commits by profile, this month and others          │me.example:  │"

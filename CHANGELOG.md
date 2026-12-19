@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `gitenv mailmap` lists every author email in a repository's history that
+  appears under more than one name, which is what makes `git blame` and
+  `git shortlog` show one person as several. `--write` adds a line for each
+  to `.mailmap`, keeping the name a profile with that email sets, else the
+  one with the most commits. No commit is rewritten.
+- `M` in the TUI does the same after asking, and the repository pane and
+  `gitenv status` point out an email written under several names in the
+  last 20 commits.
+
+### Changed
+
+- The recent-commits check shows author names as `.mailmap` maps them.
+
 ## 0.4.1 (2026-11-12)
 
 ### Fixed

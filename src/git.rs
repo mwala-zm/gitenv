@@ -93,6 +93,7 @@ pub struct Author {
     pub name: String,
     pub email: String,
     pub commits: usize,
+    pub aliases: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -138,10 +139,17 @@ impl Repo {
         self.authors.iter().map(|a| a.commits).sum()
     }
 
+    pub fn split_authors(&self) -> Vec<&Author> {
+        self.authors
+            .iter()
+            .filter(|a| !a.aliases.is_empty())
+            .collect()
+    }
+
     pub fn foreign_authors(&self, reference: Option<&str>) -> Vec<&Author> {
         self.authors
             .iter()
-            .filter(|a| Some(a.email.as_str()) != reference)
+            .filter(|a| !reference.is_some_and(|r| a.email.eq_ignore_ascii_case(r)))
             .collect()
     }
 }
@@ -264,7 +272,7 @@ pub fn recent_authors(root: &Path, depth: usize) -> Vec<Author> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["log", "-n", &depth.to_string(), "--format=%ae%x09%an"])
+        .args(["log", "-n", &depth.to_string(), "--format=%ae%x09%aN"])
         .output();
     let Ok(output) = output else {
         return Vec::new();
@@ -277,12 +285,21 @@ pub fn recent_authors(root: &Path, depth: usize) -> Vec<Author> {
         let Some((email, name)) = line.split_once('\t') else {
             continue;
         };
-        match authors.iter_mut().find(|a| a.email == email) {
-            Some(a) => a.commits += 1,
+        match authors
+            .iter_mut()
+            .find(|a| a.email.eq_ignore_ascii_case(email))
+        {
+            Some(a) => {
+                a.commits += 1;
+                if a.name != name && !a.aliases.iter().any(|n| n == name) {
+                    a.aliases.push(name.to_string());
+                }
+            }
             None => authors.push(Author {
                 name: name.to_string(),
                 email: email.to_string(),
                 commits: 1,
+                aliases: Vec::new(),
             }),
         }
     }
@@ -789,16 +806,31 @@ mod tests {
             "-m",
             "three",
         ]);
+        git(&[
+            "-c",
+            "user.name=ada",
+            "-c",
+            "user.email=Ada@Example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "four",
+        ]);
         git(&["config", "--local", "user.email", "ada@acme.example"]);
         git(&["config", "--local", "user.name", "Ada"]);
 
         let repo = discover(&dir).unwrap().unwrap();
-        assert_eq!(repo.commits_inspected(), 3);
-        assert_eq!(repo.authors[0].email, "ada@example.com");
-        assert_eq!(repo.authors[0].commits, 2);
+        assert_eq!(repo.commits_inspected(), 4);
+        assert_eq!(repo.authors[0].email, "Ada@Example.com");
+        assert_eq!(repo.authors[0].commits, 3);
+        assert_eq!(repo.authors[0].name, "ada");
+        assert_eq!(repo.authors[0].aliases, ["Ada"]);
+        assert_eq!(repo.split_authors().len(), 1);
         let foreign = repo.foreign_authors(repo.effective.email.as_deref());
         assert_eq!(foreign.len(), 1);
-        assert_eq!(foreign[0].email, "ada@example.com");
+        assert_eq!(foreign[0].email, "Ada@Example.com");
+        assert!(repo.foreign_authors(Some("ADA@example.com")).len() == 1);
         assert_eq!(repo.foreign_authors(None).len(), 2);
 
         std::fs::remove_dir_all(&dir).unwrap();

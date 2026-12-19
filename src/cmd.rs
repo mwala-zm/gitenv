@@ -187,6 +187,15 @@ pub fn long_status(config: &Config, repo: &Repo, verdict: &Verdict) -> String {
         };
         out.push(line);
     }
+    for author in repo.split_authors() {
+        out.push(format!(
+            "names        {} is written under {} names: {}, {}; see `gitenv mailmap`",
+            author.email,
+            author.aliases.len() + 1,
+            author.name,
+            author.aliases.join(", ")
+        ));
+    }
     out.push(format!(
         "profile      {}",
         config
@@ -276,11 +285,13 @@ mod tests {
                 name: "Ada".into(),
                 email: "ada@example.com".into(),
                 commits: 7,
+                aliases: Vec::new(),
             },
             git::Author {
                 name: "Ada".into(),
                 email: "ada@acme.example".into(),
                 commits: 3,
+                aliases: Vec::new(),
             },
         ];
         let text = long_status(&config, &repo, &check::verdict(&config, &repo));

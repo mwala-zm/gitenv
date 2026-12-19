@@ -12,6 +12,7 @@ use crate::fix;
 use crate::form::Form;
 use crate::git::{self, Repo};
 use crate::hook::{self, HookStatus};
+use crate::mailmap::{self, Split};
 use crate::profile::{Config, Profile};
 use crate::rules::{self, Reason};
 use crate::scan::{self, Row};
@@ -28,6 +29,7 @@ pub enum Mode {
     FixAuthors(Box<FixView>),
     Doctor(Box<DoctorView>),
     ConfirmSetup(SetupAction),
+    ConfirmMailmap(Vec<Split>),
     Why,
     Clone(Box<CloneView>),
     Report(Box<ReportView>),
@@ -506,6 +508,17 @@ impl App {
             Mode::Scan(_) => self.handle_scan_key(key),
             Mode::FixAuthors(_) => self.handle_fix_key(key),
             Mode::Doctor(_) => self.handle_doctor_key(key),
+            Mode::ConfirmMailmap(_) => {
+                let Mode::ConfirmMailmap(splits) = std::mem::replace(&mut self.mode, Mode::Normal)
+                else {
+                    return;
+                };
+                if matches!(key.code, KeyCode::Char('y') | KeyCode::Enter) {
+                    self.write_mailmap(&splits);
+                } else {
+                    self.status = Some("Nothing was changed".into());
+                }
+            }
             Mode::ConfirmSetup(action) => {
                 self.mode = Mode::Normal;
                 if matches!(key.code, KeyCode::Char('y') | KeyCode::Enter) {
@@ -554,6 +567,7 @@ impl App {
                     self.status = Some("Not inside a git repository".into());
                 }
             }
+            (KeyCode::Char('M'), _) => self.ask_mailmap(),
             (KeyCode::Char('H'), _) => self.ask_setup(SetupAction::Hooks),
             (KeyCode::Char('I'), _) => self.ask_setup(SetupAction::Includes),
             (KeyCode::Char('?'), _) | (KeyCode::Char('h'), _) => self.mode = Mode::Help,
@@ -1326,6 +1340,36 @@ impl App {
     }
 
     /// Asks before installing what `action` names, unless it is in place.
+    /// Looks through the whole history for emails with several names and
+    /// asks before writing them into `.mailmap`.
+    fn ask_mailmap(&mut self) {
+        let Some(repo) = &self.repo else {
+            self.status = Some("Not inside a git repository".into());
+            return;
+        };
+        match mailmap::splits(&repo.root, &self.config) {
+            Ok(splits) if splits.is_empty() => {
+                self.status = Some("Every author email here has one name".into());
+            }
+            Ok(splits) => self.mode = Mode::ConfirmMailmap(splits),
+            Err(err) => self.status = Some(format!("Could not read the history: {err:#}")),
+        }
+    }
+
+    fn write_mailmap(&mut self, splits: &[Split]) {
+        let Some(root) = self.repo.as_ref().map(|r| r.root.clone()) else {
+            return;
+        };
+        self.status = Some(match mailmap::write(&root, splits) {
+            Ok(_) => format!(
+                "Added {} to .mailmap; commit it so everyone's blame agrees",
+                mailmap::lines(splits.len())
+            ),
+            Err(err) => format!("Could not write .mailmap: {err:#}"),
+        });
+        self.refresh();
+    }
+
     fn ask_setup(&mut self, action: SetupAction) {
         let done = self.setup.as_ref().is_some_and(|s| match action {
             SetupAction::Hooks => s.hooks == HookStatus::Everywhere,
@@ -2208,6 +2252,53 @@ mod tests {
         app.handle_key(KeyEvent::from(KeyCode::Char('n')));
         assert!(matches!(app.mode, Mode::Normal));
         assert_eq!(app.status.as_deref(), Some("Nothing was changed"));
+    }
+
+    #[test]
+    fn shift_m_unites_an_emails_names_in_the_mailmap() {
+        let dir = fix_repo("mailmap");
+        fix_commit(&dir, "ada@example.com", "as Ada");
+        fix_git(
+            &dir,
+            &[
+                "-c",
+                "user.name=ada",
+                "-c",
+                "user.email=ada@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "as ada",
+            ],
+        );
+        let mut app = app_with("mailmap", vec![profile("personal")]);
+        app.repo = git::discover(&dir).unwrap();
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('M')));
+        let Mode::ConfirmMailmap(splits) = &app.mode else {
+            panic!("expected the popup, got {:?}", app.mode);
+        };
+        assert_eq!(splits[0].line(), "Ada <ada@example.com>");
+        app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+        assert_eq!(app.status.as_deref(), Some("Nothing was changed"));
+        assert!(!dir.join(".mailmap").exists());
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('M')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('y')));
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".mailmap")).unwrap(),
+            "Ada <ada@example.com>\n"
+        );
+        assert!(app.repo.as_ref().unwrap().split_authors().is_empty());
+
+        app.handle_key(KeyEvent::from(KeyCode::Char('M')));
+        assert_eq!(
+            app.status.as_deref(),
+            Some("Every author email here has one name")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

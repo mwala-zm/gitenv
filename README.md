@@ -125,6 +125,7 @@ someone else.
 | `R` | your commits by profile, as `gitenv report` lists them |
 | `s` | list every repository next to this one |
 | `f` | re-author unpushed commits made as someone else |
+| `M` | give an email committed under several names one name in `.mailmap` |
 | `/` | filter the list (`Enter` keeps the filter, `Esc` clears it) |
 | `D` | check the selected profile's keys and logins |
 | `H` | install the hooks that check every commit, in every repository |
@@ -464,6 +465,13 @@ To write the hook yourself instead:
 exec gitenv check
 ```
 
+`M` looks through the whole history for author emails that appear under
+more than one name, shows the names and the one it would keep, and after
+you confirm adds them to `.mailmap` as
+[`gitenv mailmap --write`](#one-person-several-names) does. The pane
+points it out when it sees an email under several names in the last 20
+commits.
+
 ## Command line
 
 ```sh
@@ -479,6 +487,7 @@ gitenv export --install  # let git apply your rules itself
 gitenv hook install      # check every commit and push
 gitenv doctor            # check every profile's keys exist and log in
 gitenv fix-authors       # re-author unpushed commits made as someone else
+gitenv mailmap           # emails committed under several names
 gitenv profiles          # profile names, one per line, for completion
 gitenv completions zsh   # shell completion script
 ```
@@ -632,6 +641,36 @@ commits include a merge; at a shallow clone's cut-off; and with old-style
 show for it, look unpushed. For commits that are already pushed, use
 `git filter-repo` and coordinate a force push.
 
+### One person, several names
+
+git treats the name and the email together as the author, so
+`Ada Lovelace <ada@acme.example>` and `ada <ada@acme.example>` are two
+people to `git shortlog`, and `git blame` shows whichever name each commit
+happens to carry. `gitenv fix-authors` puts that right before a push; for
+what is already published, git's answer is a `.mailmap` file, which changes
+the name git shows without rewriting a commit.
+
+```sh
+gitenv mailmap           # list the emails with more than one name; exit 1 if any
+gitenv mailmap --write   # add a line for each to .mailmap
+```
+
+`gitenv mailmap` reads the authors of every commit on every branch and tag
+and lists each email that appears under more than one name, with the
+commits per name. The name it keeps is the one a profile with that email
+sets, else the name with the most commits. `--write` adds
+`Ada Lovelace <ada@acme.example>` for each to the `.mailmap` at the top of
+the repository, after whatever the file already holds, and leaves it for
+you to commit; once it is committed, everyone's `git blame`, `git shortlog`
+and `git log` show one name. Emails are compared without regard to case, as
+git does, and an email the existing `.mailmap` already brings down to one
+name is not listed. `gitenv status` and the TUI mention an email they see
+under several names in the last 20 commits.
+
+This unites names that share an email. One person with two emails is not
+guessed at: add a `Name <kept@email> <other@email>` line by hand. Some
+hosted views, such as GitHub's contributor graph, do not read `.mailmap`.
+
 ### Shell completions
 
 Homebrew installs them for you. Elsewhere, generate the script for your
@@ -698,8 +737,8 @@ cargo test
 - `src/rules.rs` decides which profile a repository should be on, and
   `src/check.rs` turns that into a verdict.
 - `src/cmd.rs` is `apply` and `status`; `src/scan.rs`, `src/export.rs`,
-  `src/hook.rs`, `src/doctor.rs` and `src/fix.rs` are `scan`, `export`,
-  `hook`, `doctor` and `fix-authors`.
+  `src/hook.rs`, `src/doctor.rs`, `src/fix.rs` and `src/mailmap.rs` are
+  `scan`, `export`, `hook`, `doctor`, `fix-authors` and `mailmap`.
 
 ## License
 
